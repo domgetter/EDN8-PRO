@@ -77,15 +77,34 @@ module top(
 	wire apu_area = {!cpu_ce, cpu_addr[14:5], 5'd0} == 16'h4000;
 	wire cart_space = (!cpu_ce | cpu_addr[14]) & !apu_area;
 	
+	// Create a reg to store the previous value on the CPU data bus
+	reg [7:0]last_cpu_data;
+	always @(negedge m2) begin
+		if(map_rst) begin
+			// On mapper reset, initialize this value to 0
+			last_cpu_data[7:0] <= 0;
+		end else begin
+			// Store the contents of the data bus to this value when m2 goes low (the "end" of a cycle)
+			last_cpu_data[7:0] <= cpu_dat[7:0];
+		end
+	end
+	
 	//cpu
 	assign cpu_dat[7:0] = 
 	cpu_dir == 0 ? 8'hzz : 
-	io_oe_cpu ? io_dout_cpu[7:0] : 
-	ss_oe_cpu ? ss_do[7:0] :
+	io_oe_cpu & os_act ? io_dout_cpu[7:0] : // Only allow $40F0, $40F1, and $40FF access within the OS
+	ss_oe_cpu & os_act ? ss_do[7:0] :       // Only allow $40F2 and $40F3 access within the OS (this break save states)
 	map_cpu_oe ? map_cpu_dout[7:0] : 
 	gg_oe ? gg_do[7:0] : 
 	(!prg_ce | srm_ce) & !prg_oe ? prg_dat[7:0] : 
-	{!cpu_ce, cpu_addr[14:8]};//open bus
+
+	// The following three lines specify which bits of the data bus need to be open bus
+	{!cpu_ce, cpu_addr[14:8], 3'b000, cpu_addr[4:0]} == 16'h4015 ? {cpu_dat[7:6],last_cpu_data[5],cpu_dat[4:0]} :
+	{!cpu_ce, cpu_addr[14:8], 3'b000, cpu_addr[4:0]} == 16'h4016 ? {last_cpu_data[7:5],cpu_dat[4:0]} :
+	{!cpu_ce, cpu_addr[14:8], 3'b000, cpu_addr[4:0]} == 16'h4017 ? {last_cpu_data[7:5],cpu_dat[4:0]} :
+
+	// And finally, if nothing else is to assert on the data bus, we assert the previous data value in whole.
+	last_cpu_data[7:0];//open bus
 	
 	assign cpu_dir = cart_space & cpu_rw & m3 ? 1 : 0;// cpu_bus_oe;
 	assign cpu_ex  = mem_dma ? 1 : 0;
